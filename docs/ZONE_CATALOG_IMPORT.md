@@ -15,7 +15,7 @@ The script first runs `scripts/validate-catalog.mjs`. If validation fails, it st
 ## Output mapping
 
 - `source`: a row for `zone_data_sources`. Match or create it by `(name, source_url)`.
-- `identities`: rows for `zone_player_identities`. The stable external `playerId` becomes `source_record_id`; the KONAMI identifier is retained under `external_ids.konami_id`.
+- `identities`: rows for `zone_player_identities`. The stable external `playerId` becomes `source_record_id`; the stable source player identifier is retained under `external_ids.source_player_id` without assuming it is a KONAMI ID.
 - `cards`: rows for `zone_player_cards`. Attributes, skills, and position proficiency are stored in their JSONB columns.
 - `managers`: rows for `zone_managers`. Tactics and boosters/link-up data are mapped to the catalog columns.
 

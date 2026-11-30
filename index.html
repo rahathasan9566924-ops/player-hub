@@ -134,6 +134,15 @@
       <button class="btn" id="runImport" style="margin:0">Validate and import records</button>
       <button class="btn ghost" id="adminSignOut" style="margin:0">Sign out</button>
     </div>
+    <div id="zoneAdminTools" style="display:none;gap:9px;margin-top:10px">
+      <strong style="font-size:14px">Zone Catalog Import</strong>
+      <p class="note" style="padding:0">JSON only. Include source, players and/or managers. Records are imported as unpublished. Use only information you are allowed to reuse.</p>
+      <input id="zoneImportFile" type="file" accept=".json,application/json" style="width:100%">
+      <textarea id="zoneImportJson" rows="10" placeholder='{"source":{"name":"...","url":"https://...","reusePermission":"permitted"},"players":[],"managers":[]}' style="width:100%;padding:11px;border-radius:8px;background:var(--bg);color:var(--text);border:1px solid var(--line);font:13px monospace"></textarea>
+      <p id="zoneImportPreview" class="note" style="padding:0" aria-live="polite">Select a catalogue JSON file or paste JSON.</p>
+      <button class="btn" id="zoneRunImport" style="margin:0">Validate and import Zone catalogue</button>
+      <button class="btn ghost" id="zoneAdminSignOut" style="margin:0">Sign out</button>
+    </div>
   </section>
   <div style="display:flex;gap:8px;padding:12px 16px"><button class="btn" id="playersTab" style="margin:0">Players</button><button class="btn" id="managersTab" style="margin:0">Managers</button></div>
   <div id="playerContent">
@@ -531,18 +540,20 @@ async function verifyCurrentAdmin(){
   return {data:false,error:new Error("Database schema has not been identified.")};
 }
 async function refreshAdminSession(){
-  const status=$("adminStatus"), login=$("adminLogin"), toolsBox=$("adminTools");
-  if(!DB_CLIENT){ status.textContent="Connect the database first."; login.style.display="grid"; toolsBox.style.display="none"; return; }
+  const status=$("adminStatus"), login=$("adminLogin"), toolsBox=$("adminTools"), zoneBox=$("zoneAdminTools");
+  if(!DB_CLIENT){ status.textContent="Connect the database first."; login.style.display="grid"; toolsBox.style.display="none"; zoneBox.style.display="none"; return; }
   const {data:{session}}=await DB_CLIENT.auth.getSession();
-  if(!session){ status.textContent="Sign in with your existing administrator account."; login.style.display="grid"; toolsBox.style.display="none"; return; }
+  if(!session){ status.textContent="Sign in with your existing administrator account."; login.style.display="grid"; toolsBox.style.display="none"; zoneBox.style.display="none"; return; }
   const {data,error}=await verifyCurrentAdmin();
-  if(error || data!==true){ status.textContent="This signed-in account is not confirmed as an administrator. No admin access granted."; login.style.display="none"; toolsBox.style.display="none"; return; }
+  if(error || data!==true){ status.textContent="This signed-in account is not confirmed as an administrator. No admin access granted."; login.style.display="none"; toolsBox.style.display="none"; zoneBox.style.display="none"; return; }
   login.style.display="none";
   if(DB_SCHEMA_MODE==="zone"){
-    status.textContent="Administrator verified. Zone catalog detected. Legacy import is disabled until the Zone import interface is ready.";
+    status.textContent="Administrator verified. Zone catalog mode is active.";
     toolsBox.style.display="none";
+    zoneBox.style.display="grid";
     return;
   }
+  zoneBox.style.display="none";
   status.textContent="Administrator verified. You can import authorized records into the legacy catalog.";
   toolsBox.style.display="grid";
 }
@@ -557,6 +568,65 @@ $("adminSignIn").onclick=async()=>{
   await refreshAdminSession();
 };
 $("adminSignOut").onclick=async()=>{ if(DB_CLIENT) await DB_CLIENT.auth.signOut(); await refreshAdminSession(); };
+$("zoneAdminSignOut").onclick=async()=>{ if(DB_CLIENT) await DB_CLIENT.auth.signOut(); await refreshAdminSession(); };
+$("zoneImportFile").onchange=async()=>{
+  const file=$("zoneImportFile").files[0];
+  if(!file) return;
+  try{
+    $("zoneImportJson").value=await file.text();
+    const data=JSON.parse($("zoneImportJson").value);
+    $("zoneImportPreview").textContent="Loaded "+file.name+": "+(Array.isArray(data.players)?data.players.length:0)+" player cards, "+(Array.isArray(data.managers)?data.managers.length:0)+" managers. Review before importing.";
+  }catch(e){$("zoneImportPreview").textContent="Invalid JSON: "+e.message;}
+};
+$("zoneRunImport").onclick=async()=>{
+  const status=$("adminStatus"), preview=$("zoneImportPreview");
+  if(!DB_CLIENT||DB_SCHEMA_MODE!=="zone"){status.textContent="Zone catalog is not connected.";return;}
+  const verified=await verifyCurrentAdmin();
+  if(verified.error||verified.data!==true){status.textContent="Administrator verification failed. Import blocked.";return;}
+  let data;
+  try{data=JSON.parse($("zoneImportJson").value);}
+  catch(e){preview.textContent="Invalid JSON: "+e.message;return;}
+  const players=data?.players??[], managers=data?.managers??[], source=data?.source;
+  if(!source||typeof source!=="object"||!source.name||!/^https?:\/\//i.test(source.url||"")||!["permitted","user_provided"].includes(source.reusePermission)){
+    preview.textContent="Source metadata is required. reusePermission must be permitted or user_provided.";return;
+  }
+  if(!Array.isArray(players)||!Array.isArray(managers)||(!players.length&&!managers.length)){
+    preview.textContent="Provide at least one player card or manager in JSON arrays.";return;
+  }
+  const ids=new Set();
+  for(let i=0;i<players.length;i++){
+    const p=players[i];
+    if(!p||!p.playerId||!p.cardId||!p.name||!p.pos){preview.textContent="Player row "+(i+1)+" needs playerId, cardId, name and pos.";return;}
+    if(ids.has(String(p.cardId))){preview.textContent="Duplicate cardId: "+p.cardId;return;}
+    ids.add(String(p.cardId));
+    if(p.verification&&!["verified","partial","unverified"].includes(p.verification)){preview.textContent="Invalid verification value in player row "+(i+1);return;}
+  }
+  const managerIds=new Set();
+  for(let i=0;i<managers.length;i++){
+    const m=managers[i];
+    if(!m||!m.managerId||!m.name){preview.textContent="Manager row "+(i+1)+" needs managerId and name.";return;}
+    if(managerIds.has(String(m.managerId))){preview.textContent="Duplicate managerId: "+m.managerId;return;}
+    managerIds.add(String(m.managerId));
+  }
+  const file=$("zoneImportFile").files[0];
+  const fileName=file?.name||"pasted-catalog.json";
+  try{
+    const bytes=new TextEncoder().encode(JSON.stringify(data));
+    const digest=await crypto.subtle.digest("SHA-256",bytes);
+    const sha=[...new Uint8Array(digest)].map(b=>b.toString(16).padStart(2,"0")).join("");
+    status.textContent="Importing catalogue atomically…";
+    const {data:result,error}=await DB_CLIENT.rpc("zone_import_catalog_batch",{
+      p_source:source,p_players:players,p_managers:managers,
+      p_file_name:fileName,p_file_sha256:sha
+    });
+    if(error) throw error;
+    preview.textContent="Import successful: "+result.cards_imported+" cards, "+result.identities_imported+" identities, "+result.managers_imported+" managers. All records remain unpublished.";
+    status.textContent="Zone catalogue import completed.";
+  }catch(e){
+    status.textContent="Zone import failed: "+(e.message||"Unknown error");
+    preview.textContent="No partial import should be committed: the database function runs as one transaction. Confirm migration 002 is applied and review the error.";
+  }
+};
 function parseImportCSV(text){
   const rows=[]; let row=[], cell="", quoted=false;
   for(let i=0;i<text.length;i++){

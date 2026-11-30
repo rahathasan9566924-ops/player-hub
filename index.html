@@ -520,6 +520,7 @@ async function connectPlayerDatabase(){
     DB_SCHEMA_MODE="legacy";
     status.textContent="Connected to legacy catalog: "+detailedCardRows.length+" detailed cards, "+legacyRows.length+" legacy cards, "+identities.length+" identities, "+MANAGERS.length+" managers.";
     localStorage.setItem("zone_sb_url",url); $("sbKey").value="";
+    await refreshAdminSession();
   }catch(e){ status.textContent="Connection failed: "+(e.message||"Check publishable key, table permissions and RLS."); }
 }
 
@@ -613,7 +614,8 @@ $("importTable").onchange=()=>{$("importPreview").textContent="Selected table: "
 $("runImport").onclick=async()=>{
   const status=$("adminStatus"), preview=$("importPreview");
   if(!DB_CLIENT){status.textContent="Database is not connected.";return;}
-  const verified=await DB_CLIENT.rpc("is_current_user_admin");
+  if(DB_SCHEMA_MODE==="zone"){status.textContent="Import blocked: this Dashboard's import templates target legacy tables. Zone catalog imports must use the reviewed Zone import workflow.";return;}
+  const verified=await verifyCurrentAdmin();
   if(verified.error||verified.data!==true){status.textContent="Admin verification failed. Import blocked.";return;}
   const table=$("importTable").value, key=IMPORT_KEYS[table];
   if(!key){status.textContent="Unsupported destination.";return;}

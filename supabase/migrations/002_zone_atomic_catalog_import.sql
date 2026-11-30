@@ -48,7 +48,7 @@ begin
   if v_source_name is null or v_source_url is null then
     raise exception 'Source name and URL are required';
   end if;
-  if v_reuse_permission not in ('permitted','user_provided') then
+  if v_reuse_permission is null or v_reuse_permission not in ('permitted','user_provided') then
     raise exception 'Source reuse permission is not approved';
   end if;
   if nullif(btrim(p_file_name), '') is null or p_file_sha256 !~ '^[0-9a-f]{64}$' then

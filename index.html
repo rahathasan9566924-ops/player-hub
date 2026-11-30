@@ -419,6 +419,7 @@ $("closeCmp").onclick = showList;
 const SUPABASE_URL = "https://zaqdudfatgtvlyoigpnn.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_PpZyM0icC-fRSeU9lUkjIg_fH4wLqvJ";
 let DB_CLIENT = null;
+let DB_SCHEMA_MODE = 'unknown';
 async function connectPlayerDatabase(){
   const url=$("sbUrl").value.trim()||SUPABASE_URL;
   const key=$("sbKey").value.trim()||SUPABASE_PUBLISHABLE_KEY;
@@ -428,6 +429,39 @@ async function connectPlayerDatabase(){
   try{
     const client=window.supabase.createClient(url,key);
     DB_CLIENT=client;
+    // Prefer the reviewed zone_* catalog when it exists. Only fall back to the
+    // legacy schema when PostgREST explicitly reports that the zone table is absent.
+    const zoneProbe=await client.from("zone_player_cards").select("id").limit(1);
+    const zoneTableMissing=zoneProbe.error && (
+      zoneProbe.error.code==="42P01" ||
+      zoneProbe.error.code==="PGRST205" ||
+      /relation .*zone_player_cards.* does not exist|could not find the table .*zone_player_cards/i.test(zoneProbe.error.message||"")
+    );
+    if(!zoneProbe.error){
+      const [identityResult,cardResult,managerResult]=await Promise.all([
+        client.from("zone_player_identities").select("id,canonical_name,nationality,height_cm,strong_foot,external_ids,verification_status,published").eq("published",true).order("canonical_name"),
+        client.from("zone_player_cards").select("id,identity_id,source_id,card_name,card_type,position,playstyle,overall,max_overall,attributes,skills,positions,card_image_url,raw_source_data,verification_status,published").eq("published",true).order("overall",{ascending:false}),
+        client.from("zone_managers").select("id,name,team,nationality,formation,attacking_playstyle,build_up,defensive_playstyle,boosters,link_up,source_id,verification_status,published,raw_source_data").eq("published",true).order("name")
+      ]);
+      for(const result of [identityResult,cardResult,managerResult]) if(result.error) throw result.error;
+      const {normalizeZoneCatalog}=await import("./scripts/zone-catalog-adapter.mjs");
+      const catalog=normalizeZoneCatalog({
+        identities:identityResult.data||[],
+        cards:cardResult.data||[],
+        managers:managerResult.data||[],
+        attributeKeys:Object.values(ATTR_GROUPS).flat()
+      });
+      DB_SCHEMA_MODE="zone";
+      PLAYERS=catalog.players.map((p,i)=>({...p,id:400000+i}));
+      MANAGERS=catalog.managers;
+      compare.clear(); current=null; showList(); renderManagers();
+      status.textContent="Connected to Zone catalog: "+(cardResult.data||[]).length+" player cards, "+(identityResult.data||[]).length+" identities, "+MANAGERS.length+" managers.";
+      localStorage.setItem("zone_sb_url",url); $("sbKey").value="";
+      await refreshAdminSession();
+      return;
+    }
+    if(!zoneTableMissing) throw zoneProbe.error;
+    DB_SCHEMA_MODE="legacy";
     const results=await Promise.all([
       client.from("players").select("player_id,name,position,overall,card_type,payload").eq("published",true).order("overall",{ascending:false}),
       client.from("player_identities").select("konami_id,name,position,country,payload").eq("published",true).order("name"),
@@ -483,20 +517,33 @@ async function connectPlayerDatabase(){
     const cardRows=[...detailedCardRows,...legacyRows];
     PLAYERS=[...cardRows,...identityRows];
     compare.clear(); current=null; showList(); renderManagers();
-    status.textContent="Connected: "+detailedCardRows.length+" detailed cards, "+legacyRows.length+" legacy cards, "+identities.length+" identities, "+MANAGERS.length+" managers.";
+    DB_SCHEMA_MODE="legacy";
+    status.textContent="Connected to legacy catalog: "+detailedCardRows.length+" detailed cards, "+legacyRows.length+" legacy cards, "+identities.length+" identities, "+MANAGERS.length+" managers.";
     localStorage.setItem("zone_sb_url",url); $("sbKey").value="";
   }catch(e){ status.textContent="Connection failed: "+(e.message||"Check publishable key, table permissions and RLS."); }
 }
 
+async function verifyCurrentAdmin(){
+  if(!DB_CLIENT) return {data:false,error:new Error("Database is not connected.")};
+  if(DB_SCHEMA_MODE==="zone") return await DB_CLIENT.rpc("zone_is_admin");
+  if(DB_SCHEMA_MODE==="legacy") return await DB_CLIENT.rpc("is_current_user_admin");
+  return {data:false,error:new Error("Database schema has not been identified.")};
+}
 async function refreshAdminSession(){
   const status=$("adminStatus"), login=$("adminLogin"), toolsBox=$("adminTools");
   if(!DB_CLIENT){ status.textContent="Connect the database first."; login.style.display="grid"; toolsBox.style.display="none"; return; }
   const {data:{session}}=await DB_CLIENT.auth.getSession();
   if(!session){ status.textContent="Sign in with your existing administrator account."; login.style.display="grid"; toolsBox.style.display="none"; return; }
-  const {data,error}=await DB_CLIENT.rpc("is_current_user_admin");
+  const {data,error}=await verifyCurrentAdmin();
   if(error || data!==true){ status.textContent="This signed-in account is not confirmed as an administrator. No admin access granted."; login.style.display="none"; toolsBox.style.display="none"; return; }
-  status.textContent="Administrator verified. You can import authorized records into the catalog.";
-  login.style.display="none"; toolsBox.style.display="grid";
+  login.style.display="none";
+  if(DB_SCHEMA_MODE==="zone"){
+    status.textContent="Administrator verified. Zone catalog detected. Legacy import is disabled until the Zone import interface is ready.";
+    toolsBox.style.display="none";
+    return;
+  }
+  status.textContent="Administrator verified. You can import authorized records into the legacy catalog.";
+  toolsBox.style.display="grid";
 }
 $("adminSignIn").onclick=async()=>{
   if(!DB_CLIENT){ $("adminStatus").textContent="Connect the database first."; return; }

@@ -80,7 +80,7 @@ begin
     values
       (v_player->>'name', coalesce(v_player->>'nationality', v_player->>'country'),
        nullif(v_player->>'height','')::integer, nullif(v_player->>'foot',''),
-       jsonb_build_object('konami_id', v_player->>'playerId'),
+       jsonb_build_object('source_player_id', v_player->>'playerId'),
        v_source_id, v_player->>'playerId',
        case when v_player->>'verification' in ('verified','partial','unverified')
          then v_player->>'verification' else 'unverified' end,

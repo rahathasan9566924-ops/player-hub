@@ -80,10 +80,6 @@ const identityRows = [...identitiesByPlayerId.values()].map(identity => ({
   retrieved_at: identity.retrievedAt || null
 }));
 
-const identityIdByPlayerId = new Map(
-  [...identitiesByPlayerId.keys()].map(id => [id, null])
-);
-
 const cardRows = (input.players || []).map(player => ({
   source_record_id: sourceRecordId(player.cardId, 'Player cardId'),
   identity_source_record_id: sourceRecordId(player.playerId, 'Player playerId'),

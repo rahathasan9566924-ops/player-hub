@@ -39,7 +39,7 @@ function footCode(value) {
 
 function externalPlayerKey(identity) {
   const ids = objectOrEmpty(identity.external_ids);
-  const konamiId = ids.konami_id ?? ids.konamiId ?? ids.player_id ?? ids.playerId;
+  const konamiId = ids.konami_id ?? ids.konamiId ?? ids.player_id ?? ids.playerId ?? ids.source_player_id;
   return konamiId == null ? null : String(konamiId);
 }
 
